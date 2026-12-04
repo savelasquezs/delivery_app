@@ -115,6 +115,10 @@ class RouteNotifier extends StateNotifier<RouteState> {
       final cached = await operations.cachedContext();
       if (cached != null) await _applyContext(cached);
       await operations.sync();
+      // A hint received before this authoritative read starts is already
+      // covered by this read. Hints during/after the read still request a
+      // catch-up, even when the current response has not been applied yet.
+      _reloadAfterInFlight = false;
       await _applyContext(await operations.refresh());
     } catch (error) {
       if (mounted)
