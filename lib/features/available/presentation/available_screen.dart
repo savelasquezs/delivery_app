@@ -44,6 +44,7 @@ class _AvailableScreenState extends ConsumerState<AvailableScreen>
     with SingleTickerProviderStateMixin {
   late TabController _tabController;
   final Set<int> _selectedIds = {};
+  bool _assignmentFlowInProgress = false;
 
   @override
   void initState() {
@@ -87,7 +88,23 @@ class _AvailableScreenState extends ConsumerState<AvailableScreen>
     });
   }
 
-  Future<void> _confirmAssignment() async {
+  // Guard the entire flow, including the asynchronous previous-route check
+  // before either confirmation UI is opened. The operation layer still
+  // independently prevents concurrent writes.
+  Future<void> _runAssignmentFlow(Future<void> Function() action) async {
+    if (_assignmentFlowInProgress) return;
+    setState(() => _assignmentFlowInProgress = true);
+    try {
+      await action();
+    } finally {
+      if (mounted) setState(() => _assignmentFlowInProgress = false);
+    }
+  }
+
+  Future<void> _confirmAssignment() =>
+      _runAssignmentFlow(_confirmAssignmentCore);
+
+  Future<void> _confirmAssignmentCore() async {
     if (_selectedIds.isEmpty) return;
     final selectedList = List<int>.from(_selectedIds);
     List<Order> pendingPrevious;
@@ -135,7 +152,10 @@ class _AvailableScreenState extends ConsumerState<AvailableScreen>
     }
   }
 
-  Future<void> _confirmRoutingProposal(DeliveryRouteProposal proposal) async {
+  Future<void> _confirmRoutingProposal(DeliveryRouteProposal proposal) =>
+      _runAssignmentFlow(() => _confirmRoutingProposalCore(proposal));
+
+  Future<void> _confirmRoutingProposalCore(DeliveryRouteProposal proposal) async {
     if (proposal.claimableReadyOrderIds.isEmpty) return;
     final plan = ref.read(availableNotifierProvider).routingPlan;
     if (plan == null || plan.isStale) return;
@@ -225,7 +245,7 @@ class _AvailableScreenState extends ConsumerState<AvailableScreen>
       ),
       floatingActionButton: (isAvailableTab && _selectedIds.isNotEmpty)
           ? FloatingActionButton.extended(
-              onPressed: _confirmAssignment,
+              onPressed: _assignmentFlowInProgress ? null : _confirmAssignment,
               icon: const Icon(Icons.delivery_dining),
               label: Text('Asignarme (${_selectedIds.length})'),
             )
