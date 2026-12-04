@@ -39,7 +39,7 @@ class _FailedLoginRepository extends AuthRepository {
   Future<AuthUser?> getAuthenticatedUser() async => null;
 
   @override
-  Future<AuthUser> login(LoginRequest request) async =>
+  Future<StaffLoginResult> login(LoginRequest request) async =>
       throw _AndroidPragmaError();
 
   @override

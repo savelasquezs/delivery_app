@@ -24,17 +24,21 @@ class AuthRepository {
         ),
       );
 
-  Future<AuthUser> login(LoginRequest request) async {
+  Future<StaffLoginResult> login(LoginRequest request) async {
     try {
       final installationId = await _storage.getOrCreateInstallationId();
       final response = await _client.post<Map<String, dynamic>>(
         ApiConstants.login,
-        data: {
-          ...request.toJson(),
-          'deviceInstallationId': installationId,
-        },
+        data: {...request.toJson(), 'deviceInstallationId': installationId},
         fromJson: (data) => data as Map<String, dynamic>,
       );
+      if (response['mfa'] case final Map<String, dynamic> challenge) {
+        return (
+          user: null,
+          mfa: MfaChallenge.fromJson(challenge),
+          recoveryCodes: const <String>[],
+        );
+      }
       final loginResponse = LoginResponse.fromJson(response);
 
       if (!loginResponse.user.isDeliveryman) {
@@ -48,11 +52,13 @@ class AuthRepository {
         authToken: loginResponse.token,
         refreshToken: loginResponse.refreshToken,
       );
-      await _storage.saveUserData(
-        jsonEncode(loginResponse.user.toJson()),
-      );
+      await _storage.saveUserData(jsonEncode(loginResponse.user.toJson()));
 
-      return loginResponse.user;
+      return (
+        user: loginResponse.user,
+        mfa: null,
+        recoveryCodes: loginResponse.recoveryCodes,
+      );
     } on ApiException {
       rethrow;
     } on DioException catch (error) {

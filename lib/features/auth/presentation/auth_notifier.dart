@@ -40,6 +40,8 @@ class AuthState {
   final String? errorMessage;
   final DeliveryAppVersionPolicy? updatePolicy;
   final bool canRetrySession;
+  final MfaChallenge? mfa;
+  final List<String> recoveryCodes;
 
   const AuthState({
     this.status = AuthStatus.initial,
@@ -50,6 +52,8 @@ class AuthState {
     this.errorMessage,
     this.updatePolicy,
     this.canRetrySession = false,
+    this.mfa,
+    this.recoveryCodes = const [],
   });
 
   AuthState copyWith({
@@ -63,18 +67,20 @@ class AuthState {
     String? errorMessage,
     DeliveryAppVersionPolicy? updatePolicy,
     bool? canRetrySession,
-  }) =>
-      AuthState(
-        status: status ?? this.status,
-        user: user ?? this.user,
-        workSession: clearWorkSession ? null : workSession ?? this.workSession,
-        trackingActive: trackingActive ?? this.trackingActive,
-        trackingIssue:
-            clearTrackingIssue ? null : trackingIssue ?? this.trackingIssue,
-        errorMessage: errorMessage,
-        updatePolicy: updatePolicy ?? this.updatePolicy,
-        canRetrySession: canRetrySession ?? this.canRetrySession,
-      );
+  }) => AuthState(
+    status: status ?? this.status,
+    user: user ?? this.user,
+    workSession: clearWorkSession ? null : workSession ?? this.workSession,
+    trackingActive: trackingActive ?? this.trackingActive,
+    trackingIssue: clearTrackingIssue
+        ? null
+        : trackingIssue ?? this.trackingIssue,
+    errorMessage: errorMessage,
+    updatePolicy: updatePolicy ?? this.updatePolicy,
+    canRetrySession: canRetrySession ?? this.canRetrySession,
+    mfa: mfa,
+    recoveryCodes: recoveryCodes,
+  );
 }
 
 class _TrackingReconciliation {
@@ -466,30 +472,102 @@ class AuthNotifier extends StateNotifier<AuthState> {
     }
   }
 
-  Future<void> login(String email, String password) async {
+  AuthUser? _pendingMfaUser;
+
+  Future<void> login(String email, String password, {String? recoveryCode}) =>
+      _login(
+        LoginRequest(
+          email: email,
+          password: password,
+          recoveryCode: recoveryCode,
+        ),
+      );
+
+  Future<void> sendMfaCode(String email, String channel) async {
+    final challenge = state.mfa;
+    if (challenge == null) return;
+    await _login(
+      LoginRequest(email: email, mfaId: challenge.id, mfaChannel: channel),
+    );
+  }
+
+  Future<void> verifyMfaCode(String email, String code) async {
+    final challenge = state.mfa;
+    if (challenge?.codeId == null) return;
+    await _login(
+      LoginRequest(
+        email: email,
+        mfaId: challenge!.id,
+        mfaCodeId: challenge.codeId,
+        mfaCode: code,
+      ),
+    );
+  }
+
+  void clearLoginChallenge() {
+    if (state.status == AuthStatus.loading) return;
+    state = const AuthState(status: AuthStatus.unauthenticated);
+  }
+
+  void finishMfaLogin() {
+    final user = _pendingMfaUser;
+    _pendingMfaUser = null;
+    if (user != null) _completeLogin(user);
+  }
+
+  void _completeLogin(AuthUser user) {
+    state = AuthState(
+      status: AuthStatus.authenticated,
+      user: user,
+      trackingIssue: 'Preparando jornada y seguimiento...',
+    );
+    unawaited(refreshSessionIfNeededAfterResume(requestPermission: true));
+  }
+
+  Future<void> _login(LoginRequest request) async {
     if (state.status == AuthStatus.loading) return;
     final generation = ++_authGeneration;
     _trackingRetryTimer?.cancel();
-    state = const AuthState(status: AuthStatus.loading);
+    final challenge = state.mfa;
+    state = AuthState(status: AuthStatus.loading, mfa: challenge);
     try {
-      final user = await _repository
-          .login(LoginRequest(email: email, password: password));
+      final result = await _repository.login(request);
       if (!_currentAuthAttempt(generation)) return;
-      state = AuthState(
-        status: AuthStatus.authenticated,
-        user: user,
-        trackingIssue: 'Preparando jornada y seguimiento...',
-      );
-      unawaited(refreshSessionIfNeededAfterResume(requestPermission: true));
+      if (result.mfa != null) {
+        state = AuthState(status: AuthStatus.unauthenticated, mfa: result.mfa);
+        return;
+      }
+      final user = result.user!;
+      if (result.recoveryCodes.isNotEmpty) {
+        _pendingMfaUser = user;
+        state = AuthState(
+          status: AuthStatus.unauthenticated,
+          recoveryCodes: result.recoveryCodes,
+        );
+      } else {
+        _completeLogin(user);
+      }
     } catch (error) {
       if (!_currentAuthAttempt(generation)) return;
       final update = deliveryAppUpdateFromError(error);
       if (update != null) {
         await _activateUpdateRequired(update.policy);
+      } else if (challenge != null) {
+        state = AuthState(
+          status: AuthStatus.error,
+          mfa: challenge,
+          errorMessage: userFacingErrorMessage(
+            error,
+            fallback: 'No pudimos verificar el código.',
+          ),
+        );
       } else {
         await _endLocalSession(
-            errorMessage: userFacingErrorMessage(error,
-                fallback: 'No pudimos iniciar sesión. Inténtalo de nuevo.'));
+          errorMessage: userFacingErrorMessage(
+            error,
+            fallback: 'No pudimos iniciar sesión. Inténtalo de nuevo.',
+          ),
+        );
       }
     }
   }

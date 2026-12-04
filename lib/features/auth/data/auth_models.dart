@@ -1,11 +1,55 @@
 class LoginRequest {
   final String email;
-  final String password;
+  final String? password;
+  final String? mfaId;
+  final String? mfaCodeId;
+  final String? mfaChannel;
+  final String? mfaCode;
+  final String? recoveryCode;
 
-  const LoginRequest({required this.email, required this.password});
+  const LoginRequest({
+    required this.email,
+    this.password,
+    this.mfaId,
+    this.mfaCodeId,
+    this.mfaChannel,
+    this.mfaCode,
+    this.recoveryCode,
+  });
 
-  Map<String, dynamic> toJson() => {'email': email, 'password': password};
+  Map<String, dynamic> toJson() => {
+    'email': email,
+    'supportsMfa': true,
+    if (password != null) 'password': password,
+    if (mfaId != null) 'mfaId': mfaId,
+    if (mfaCodeId != null) 'mfaCodeId': mfaCodeId,
+    if (mfaChannel != null) 'mfaChannel': mfaChannel,
+    if (mfaCode != null) 'mfaCode': mfaCode,
+    if (recoveryCode != null) 'recoveryCode': recoveryCode,
+  };
 }
+
+class MfaChallenge {
+  final String id;
+  final String? codeId;
+  final String? channel;
+  final List<String> channels;
+
+  const MfaChallenge(this.id, this.codeId, this.channel, this.channels);
+
+  factory MfaChallenge.fromJson(Map<String, dynamic> json) => MfaChallenge(
+    json['id'] as String,
+    json['codeId'] as String?,
+    json['channel'] as String?,
+    List<String>.from(json['channels'] as List),
+  );
+}
+
+typedef StaffLoginResult = ({
+  AuthUser? user,
+  MfaChallenge? mfa,
+  List<String> recoveryCodes,
+});
 
 class AuthUser {
   final int id;
@@ -169,16 +213,21 @@ class LoginResponse {
   final String token;
   final String refreshToken;
   final AuthUser user;
+  final List<String> recoveryCodes;
 
   const LoginResponse({
     required this.token,
     required this.refreshToken,
     required this.user,
+    this.recoveryCodes = const [],
   });
 
   factory LoginResponse.fromJson(Map<String, dynamic> json) => LoginResponse(
-        token: json['token'] as String,
-        refreshToken: json['refreshToken'] as String,
-        user: AuthUser.fromJson(json['user'] as Map<String, dynamic>),
-      );
+    token: json['token'] as String,
+    refreshToken: json['refreshToken'] as String,
+    user: AuthUser.fromJson(json['user'] as Map<String, dynamic>),
+    recoveryCodes: List<String>.from(
+      json['recoveryCodes'] as List? ?? const [],
+    ),
+  );
 }
