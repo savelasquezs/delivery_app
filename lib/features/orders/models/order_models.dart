@@ -184,6 +184,7 @@ class Order {
 
   /// Suma pagos banco+app cuando el JSON los trae; si no, 0.
   final double nonCashPaymentsTotal;
+  final double unrepresentedDepositsTotal;
 
   /// Inicio preparación / reserva (OrderDto).
   final DateTime? prepareAt;
@@ -223,6 +224,7 @@ class Order {
     this.paidInStoreCash = false,
     this.paidInStoreCashAmount,
     this.nonCashPaymentsTotal = 0,
+    this.unrepresentedDepositsTotal = 0,
     this.prepareAt,
     this.reservedFor,
     this.statusTimes = const {},
@@ -230,40 +232,23 @@ class Order {
 
   /// Efectivo a cobrar en entrega (alineado con backend / web).
   double get cashToCollectOnDelivery {
-    if (paidInStoreCash) return 0;
-    final raw = total - nonCashPaymentsTotal;
-    return raw > 0 ? raw : 0;
+    final storeCash = paidInStoreCash ? paidInStoreCashAmount ?? total : 0.0;
+    final remainder =
+        total - nonCashPaymentsTotal - storeCash - unrepresentedDepositsTotal;
+    return remainder > 0 ? remainder.roundToDouble() : 0;
   }
 
-  /// Banco + app cubren el total del pedido.
-  bool get paymentsCoverTotal =>
-      total > kPaymentCoverTolerance &&
-      nonCashPaymentsTotal >= total - kPaymentCoverTolerance;
-
-  /// Cobro en sucursal cubre el total (`paidInStoreCashAmount` null = completo).
-  bool get paidInStoreCoversTotal {
-    if (!paidInStoreCash || total <= kPaymentCoverTolerance) return false;
-    final amount = paidInStoreCashAmount;
-    if (amount == null) return true;
-    return amount >= total - kPaymentCoverTolerance;
-  }
-
-  /// Mostrar «Ya pagó» (transferencia/app o tienda cubren el total).
   bool get showYaPagoMessage =>
-      total > kPaymentCoverTolerance &&
-      (paymentsCoverTotal || paidInStoreCoversTotal);
+      total > kPaymentCoverTolerance && cashToCollectOnDelivery == 0;
 
-  static double _sumPaymentAmounts(List<dynamic>? list) {
-    if (list == null) return 0;
-    var s = 0.0;
-    for (final e in list) {
-      if (e is Map<String, dynamic>) {
-        final raw = e['amount'] ?? e['Amount'];
-        if (raw is num) s += raw.toDouble();
-      }
-    }
-    return s;
-  }
+  static Iterable<Map<String, dynamic>> _paymentRows(Object? value) =>
+      (value as List? ?? const []).whereType<Map<String, dynamic>>();
+
+  static double _sumPaymentAmounts(Iterable<Map<String, dynamic>> rows) =>
+      rows.fold(
+        0.0,
+        (sum, row) => sum + (_toDouble(row['amount'] ?? row['Amount']) ?? 0),
+      );
 
   /// Línea principal de dirección para UI (flat o anidada).
   String? get displayAddressLine {
@@ -363,6 +348,18 @@ class Order {
             : null);
 
     final details = json['orderDetails'] as List<dynamic>? ?? [];
+    final bankPayments = _paymentRows(json['bankPayments']);
+    final appPayments = _paymentRows(json['appPayments']);
+    final deposits = _paymentRows(json['reservationDeposits']);
+    final unrepresentedDeposits = deposits.where((deposit) {
+      if (deposit['isEffective'] == true) {
+        return deposit['cashAppliedToOrder'] != true;
+      }
+      final payments = deposit['appId'] != null ? appPayments : bankPayments;
+      final id = deposit['id'];
+      return id == null ||
+          !payments.any((payment) => payment['sourceReservationDepositId'] == id);
+    });
 
     return Order(
       rawJson: Map<String, dynamic>.unmodifiable(json),
@@ -403,8 +400,11 @@ class Order {
       paidInStoreCash: json['paidInStoreCash'] as bool? ?? false,
       paidInStoreCashAmount: _toDouble(json['paidInStoreCashAmount']),
       nonCashPaymentsTotal:
-          _sumPaymentAmounts(json['bankPayments'] as List<dynamic>?) +
-              _sumPaymentAmounts(json['appPayments'] as List<dynamic>?),
+          _sumPaymentAmounts(
+                  bankPayments.where((p) => p['isAppSettlement'] != true)) +
+              _sumPaymentAmounts(
+                  appPayments.where((p) => p['isReversed'] != true)),
+      unrepresentedDepositsTotal: _sumPaymentAmounts(unrepresentedDeposits),
       prepareAt: _parseDate(json['prepareAt'] ?? json['PrepareAt']),
       reservedFor: _parseDate(json['reservedFor'] ?? json['ReservedFor']),
       statusTimes:
@@ -474,6 +474,7 @@ class Order {
       paidInStoreCash: paidInStoreCash,
       paidInStoreCashAmount: paidInStoreCashAmount,
       nonCashPaymentsTotal: nonCashPaymentsTotal,
+      unrepresentedDepositsTotal: unrepresentedDepositsTotal,
       prepareAt: prepareAt,
       reservedFor: reservedFor,
       statusTimes: statusTimes,

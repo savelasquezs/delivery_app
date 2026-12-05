@@ -45,6 +45,7 @@ bool routeOrderHasSameContent(Order current, Order next) {
       current.paidInStoreCash == next.paidInStoreCash &&
       current.paidInStoreCashAmount == next.paidInStoreCashAmount &&
       current.nonCashPaymentsTotal == next.nonCashPaymentsTotal &&
+      current.unrepresentedDepositsTotal == next.unrepresentedDepositsTotal &&
       current.prepareAt == next.prepareAt &&
       current.reservedFor == next.reservedFor &&
       mapEquals(current.statusTimes, next.statusTimes);
