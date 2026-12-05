@@ -99,4 +99,71 @@ void main() {
     expect(find.text('Entregar'), findsOneWidget);
   });
 
+  testWidgets('delivery ignores repeated actions during dialog and durable save',
+      (tester) async {
+    final storage = Completer<void>();
+    final results = <bool>[];
+    var writes = 0;
+    final order = Order.fromJson({
+      'id': 42,
+      'createdAt': '2026-10-25T12:00:00Z',
+    });
+    await tester.pumpWidget(MaterialApp(
+      home: Scaffold(
+        body: Builder(
+          builder: (context) => TextButton(
+            onPressed: () async {
+              results.add(await confirmDelivery(context, order, () {
+                writes++;
+                return storage.future;
+              }));
+            },
+            child: const Text('Entregar'),
+          ),
+        ),
+      ),
+    ));
+    // Invoke the same callback twice before the modal barrier is rendered.
+    final trigger = tester
+        .widget<TextButton>(find.widgetWithText(TextButton, 'Entregar'))
+        .onPressed!;
+    trigger();
+    trigger();
+    await tester.pumpAndSettle();
+    expect(results, [false]);
+    expect(find.byType(AlertDialog, skipOffstage: false), findsOneWidget);
+    expect(writes, 0);
+
+    await tester.tap(find.text('Confirmar'));
+    await tester.pumpAndSettle();
+    expect(writes, 1);
+    trigger();
+    await tester.pumpAndSettle();
+    expect(results, [false, false]);
+    expect(find.byType(AlertDialog), findsNothing);
+    expect(writes, 1);
+
+    storage.complete();
+    await tester.pumpAndSettle();
+    expect(results, [false, false, true]);
+    expect(writes, 1);
+
+    // A finished save releases the guard; a new explicit action can open.
+    trigger();
+    await tester.pumpAndSettle();
+    expect(find.byType(AlertDialog), findsOneWidget);
+    await tester.tap(find.text('Cancelar'));
+    await tester.pumpAndSettle();
+    expect(results, [false, false, true, false]);
+    expect(writes, 1);
+
+    // Cancellation also releases the guard.
+    trigger();
+    await tester.pumpAndSettle();
+    expect(find.byType(AlertDialog), findsOneWidget);
+    await tester.tap(find.text('Cancelar'));
+    await tester.pumpAndSettle();
+    expect(writes, 1);
+  });
+
 }
