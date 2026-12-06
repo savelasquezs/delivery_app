@@ -160,9 +160,10 @@ class OrderRepository {
   }
 
   /// Detalle completo (líneas, pagos, etc.) — equivalente a `GET .../details` del front.
-  Future<Order> getOrderWithDetails(int orderId) async {
+  Future<Order> getOrderWithDetails(int orderId, {CancelToken? cancelToken}) async {
     return _client.get<Order>(
       ApiConstants.orderWithDetails(orderId),
+      cancelToken: cancelToken,
       fromJson: (data) => Order.fromJson(data as Map<String, dynamic>),
     );
   }

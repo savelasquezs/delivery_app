@@ -1,5 +1,6 @@
 import '../../helpers/delivery_actions.dart';
 import 'dart:async';
+import 'package:dio/dio.dart';
 import '../route_notifier.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -70,6 +71,7 @@ class _DeliveryOrderDetailBody extends ConsumerStatefulWidget {
 class _DeliveryOrderDetailBodyState
     extends ConsumerState<_DeliveryOrderDetailBody> {
   late Order _order;
+  final _detailCancelToken = CancelToken();
   bool _loading = true;
   bool _reprintLoading = false;
   String? _error;
@@ -81,6 +83,12 @@ class _DeliveryOrderDetailBodyState
     _fetch();
   }
 
+  @override
+  void dispose() {
+    _detailCancelToken.cancel();
+    super.dispose();
+  }
+
   Future<void> _fetch() async {
     setState(() {
       _loading = true;
@@ -89,10 +97,13 @@ class _DeliveryOrderDetailBodyState
     try {
       final full = await ref
           .read(orderRepositoryProvider)
-          .getOrderWithDetails(widget.initialOrder.id);
-      if (mounted) setState(() => _order = full);
+          .getOrderWithDetails(widget.initialOrder.id,
+              cancelToken: _detailCancelToken);
+      if (mounted && !_detailCancelToken.isCancelled) {
+        setState(() => _order = full);
+      }
     } catch (e) {
-      if (mounted) {
+      if (mounted && !_detailCancelToken.isCancelled) {
         setState(
           () => _error = userFacingErrorMessage(
             e,
@@ -101,7 +112,9 @@ class _DeliveryOrderDetailBodyState
         );
       }
     } finally {
-      if (mounted) setState(() => _loading = false);
+      if (mounted && !_detailCancelToken.isCancelled) {
+        setState(() => _loading = false);
+      }
     }
   }
 
