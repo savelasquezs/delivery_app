@@ -3,6 +3,34 @@ import 'package:delivery_app/features/tracking/tracking_scheduler.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
+  test('capture-only repeat does not start a redundant synchronization',
+      () async {
+    final captured = Completer<void>();
+    var captures = 0;
+    var uploads = 0;
+    final scheduler = TrackingScheduler(
+        capture: () async {
+          captures++;
+          await captured.future;
+        },
+        synchronize: () async {
+          uploads++;
+        },
+        onError: (_) {});
+    scheduler.tick(includeSync: false);
+    expect(captures, 1);
+    expect(uploads, 0);
+    // The independent synchronization timer still works during GPS capture.
+    await scheduler.syncNow();
+    expect(uploads, 1);
+    captured.complete();
+    await Future<void>.delayed(Duration.zero);
+    scheduler.tick();
+    expect(captures, 2);
+    expect(uploads, 2);
+    scheduler.close();
+  });
+
   test('slow upload never blocks the next GPS capture', () async {
     final uploading = Completer<void>();
     var captures = 0;
