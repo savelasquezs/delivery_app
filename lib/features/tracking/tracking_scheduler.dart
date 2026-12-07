@@ -39,9 +39,9 @@ class TrackingScheduler {
     }
   }
 
-  void tick() {
+  void tick({bool includeSync = true}) {
     unawaited(captureNow());
-    unawaited(syncNow());
+    if (includeSync) unawaited(syncNow());
   }
 
   void close() {
