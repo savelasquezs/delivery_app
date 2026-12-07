@@ -290,7 +290,9 @@ class LocationTaskHandler extends TaskHandler {
   }
 
   @override
-  void onRepeatEvent(DateTime timestamp) => _scheduler.tick();
+  void onRepeatEvent(DateTime timestamp) =>
+      // Upload has its own 15-second timer and runs after a persisted fix.
+      _scheduler.tick(includeSync: false);
 
   @override
   Future<void> onDestroy(DateTime timestamp, bool isTimeout) async {
