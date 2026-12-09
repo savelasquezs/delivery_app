@@ -586,6 +586,20 @@ class TrackingOutbox {
               whereArgs: [context.ownerKey, context.workSessionId]);
       });
 
+  /// Read only the capture watermark needed to guard live route updates.
+  /// Do not aggregate the entire offline queue for each acknowledged point.
+  Future<DateTime?> latestCapturedAt(TrackingContext context) =>
+      _access((db) async {
+        final rows = await db.query('tracking_status',
+            columns: ['captured_at'],
+            where: 'owner_key = ? AND work_session = ?',
+            whereArgs: [context.ownerKey, context.workSessionId]);
+        final captured = rows.isEmpty ? null : rows.single['captured_at'];
+        return captured is int
+            ? DateTime.fromMillisecondsSinceEpoch(captured, isUtc: true)
+            : null;
+      });
+
   Future<TrackingSnapshot> snapshot(TrackingContext context) async {
     return _transaction((tx) async {
       final rows = await tx.query('tracking_status',
