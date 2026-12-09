@@ -430,11 +430,10 @@ class LocationTaskHandler extends TaskHandler {
         await _outbox.note(context, setUploadIssue: true);
         if (record.kind == 'location' &&
             record.workSessionId == context.workSessionId) {
-          final snapshot = await _outbox.snapshot(context);
+          final capturedAt = await _outbox.latestCapturedAt(context);
           final recordedAt =
               DateTime.parse(record.payload['recordedAt'] as String);
-          if (snapshot.capturedAt == null ||
-              !recordedAt.isBefore(snapshot.capturedAt!)) {
+          if (capturedAt == null || !recordedAt.isBefore(capturedAt)) {
             await _applyTrackingResult(response.data, context);
           }
         }

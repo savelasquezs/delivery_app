@@ -90,6 +90,33 @@ void main() {
     expect(status.acceptedPointAt, started);
   });
 
+  test('capture watermark matches status and stays scoped across ACKs',
+      () async {
+    final current = context();
+    final otherSession = context(session: 2);
+    final otherOwner = context(owner: 'restaurant:driver-b');
+    expect(await store.latestCapturedAt(current), isNull);
+    expect(await store.latestCapturedAt(otherSession), isNull);
+    await store.enqueue(current, 'location', point('old'));
+    await store.enqueue(current, 'location', point('new', minute: 5));
+    await store.enqueue(otherSession, 'location',
+        point('session-two', minute: 10, session: 2));
+    await store.enqueue(otherOwner, 'location', point('other', minute: 20));
+    final latest = started.add(const Duration(minutes: 5));
+    expect(await store.latestCapturedAt(current), latest);
+    expect(await store.latestCapturedAt(current),
+        (await store.snapshot(current)).capturedAt);
+    final records = await store.pending(current);
+    await store.acknowledge(records.firstWhere((row) => row.id == 'new'),
+        started.add(const Duration(minutes: 6)));
+    expect(await store.latestCapturedAt(current), latest);
+    expect(await store.latestCapturedAt(otherSession),
+        started.add(const Duration(minutes: 10)));
+    expect(await store.latestCapturedAt(otherOwner),
+        started.add(const Duration(minutes: 20)));
+    expect((await store.snapshot(current)).pending, 2);
+  });
+
   test('bounded backfill reserves a fresh position and never repeats its ID',
       () async {
     for (var i = 0; i < 100; i++) {
