@@ -39,6 +39,7 @@ const _kLightIntervalSeconds = 'sa_loc_light_interval_seconds';
 const _kActiveIntervalSeconds = 'sa_loc_active_interval_seconds';
 const _kTrackingMode = 'sa_loc_tracking_mode';
 const _kDeliveryRouteId = 'sa_loc_delivery_route_id';
+// Legacy preferences retained only for cleanup on session change/stop.
 const _kGpsEnabled = 'sa_loc_gps_enabled';
 const _kLocationPermissionGranted = 'sa_loc_permission_granted';
 const _kInternetAvailable =
@@ -320,15 +321,9 @@ class LocationTaskHandler extends TaskHandler {
     if (context == null) return;
     try {
       final permissions = await readLocationPermissionState();
-      // Android's native state observer emits the versioned evidence. A GPS
-      // timeout/read failure must never masquerade as revoked permission.
-      if (!permissions.readFailed) {
-        await FlutterForegroundTask.saveData(
-            key: _kGpsEnabled, value: permissions.serviceEnabled);
-        await FlutterForegroundTask.saveData(
-            key: _kLocationPermissionGranted,
-            value: permissions.permissionUsable);
-      }
+      // Android's native state observer emits the versioned evidence.
+      // The two legacy preference keys are cleanup-only; permission checks
+      // and capture issues use this fresh snapshot, never cached flags.
       if (!permissions.canTrackInBackground) {
         await _outbox.note(context,
             setCaptureIssue: true, captureIssue: permissions.issueMessage);
