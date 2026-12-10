@@ -1,8 +1,23 @@
+import 'dart:io';
+
 import 'package:delivery_app/features/tracking/location_tracking_policy.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
+  test('capture does not persist obsolete GPS and permission flags', () {
+    final source = File('lib/features/tracking/location_tracking_service.dart')
+        .readAsStringSync();
+    for (final key in ['_kGpsEnabled', '_kLocationPermissionGranted']) {
+      expect(
+        RegExp(r'saveData\s*\(\s*key:\s*' + key + r'\b')
+            .hasMatch(source),
+        isFalse,
+        reason: 'The native observer owns evidence; legacy flags are cleanup only.',
+      );
+    }
+  });
+
   group('locationFailureDisposition', () {
     test('keeps retryable failures for a later upload', () {
       for (final status in <int?>[null, 401, 403, 404, 408, 429, 500, 503]) {
