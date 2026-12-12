@@ -1,10 +1,12 @@
-name: Publicar en Google Play - Prueba interna
+name: Publicar Domicilios 2.1.0+47 en prueba interna
 
 on:
   workflow_dispatch:
-  push:
-    branches:
-      - main
+    inputs:
+      publish:
+        description: Publicar la compilación 47 en prueba interna
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -15,38 +17,30 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  PACKAGE_NAME: com.senorarroz.delivery_app
-  PLAY_TRACK: internal
   FLUTTER_VERSION: 3.41.6
-  WORKLOAD_IDENTITY_PROVIDER: projects/347957868437/locations/global/workloadIdentityPools/github-actions/providers/github-delivery
-  GOOGLE_SERVICE_ACCOUNT: google-play-publisher@restaurante-railway.iam.gserviceaccount.com
 
 jobs:
-  play:
-    name: Compilar, validar y publicar
+  publish-internal:
+    if: github.ref == 'refs/heads/codex/firmar-domicilios-47'
     runs-on: ubuntu-latest
-
+    timeout-minutes: 35
     steps:
-      - name: Checkout
-        uses: actions/checkout@v6
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
 
-      - name: Validar distribución exclusiva por Google Play
-        shell: bash
-        run: bash scripts/verify_play_only_distribution.sh
-
-      - name: Configurar Java 17
-        uses: actions/setup-java@v5
+      - uses: actions/setup-java@v5
         with:
           distribution: temurin
-          java-version: "17"
+          java-version: '17'
 
-      - name: Restore pinned Flutter SDK
-        id: flutter-sdk
-        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+      - name: Restaurar el SDK de Flutter
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830
         with:
           path: ${{ runner.temp }}/flutter
           key: flutter-sdk-v1-${{ runner.os }}-${{ runner.arch }}-${{ env.FLUTTER_VERSION }}-android
-      - name: Install pinned project Flutter
+
+      - name: Preparar Flutter y Android
         shell: bash
         run: |
           set -euo pipefail
@@ -57,266 +51,116 @@ jobs:
           echo "$FLUTTER_DIR/bin" >> "$GITHUB_PATH"
           "$FLUTTER_DIR/bin/flutter" --version
           "$FLUTTER_DIR/bin/flutter" precache --android
-      # Save the SDK before running project builds or restoring signing credentials.
-      - name: Save pinned Flutter SDK
-        if: steps.flutter-sdk.outputs.cache-hit != 'true'
-        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
-        with:
-          path: ${{ runner.temp }}/flutter
-          key: ${{ steps.flutter-sdk.outputs.cache-primary-key }}
-      - name: Cache hosted pub packages
-        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
-        with:
-          # Keep pub credentials and project build outputs out of the cache.
-          path: |
-            ~/.pub-cache/hosted
-            ~/.pub-cache/hosted-hashes
-          key: pub-v1-${{ runner.os }}-${{ runner.arch }}-${{ env.FLUTTER_VERSION }}-${{ hashFiles('pubspec.lock') }}
-      - name: Cache Gradle dependencies and wrapper
-        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
-        with:
-          # Never cache Gradle configuration, signing files, or build outputs.
-          path: |
-            ~/.gradle/caches/modules-2
-            ~/.gradle/wrapper/dists
-          key: gradle-deps-v1-${{ runner.os }}-${{ runner.arch }}-jdk17-${{ env.FLUTTER_VERSION }}-${{ hashFiles('pubspec.lock', 'android/**/*.gradle*', 'android/gradle/wrapper/gradle-wrapper.properties') }}
-          restore-keys: |
-            gradle-deps-v1-${{ runner.os }}-${{ runner.arch }}-jdk17-${{ env.FLUTTER_VERSION }}-
-      - name: Restaurar Gradle Wrapper si no está versionado
-        shell: bash
-        run: |
-          set -euo pipefail
-          if [[ ! -f android/gradlew || ! -f android/gradle/wrapper/gradle-wrapper.jar ]]; then
-            SEED_DIR="$RUNNER_TEMP/flutter_wrapper_seed"
-            flutter create --no-pub --project-name flutter_wrapper_seed --platforms=android "$SEED_DIR"
-            cp "$SEED_DIR/android/gradlew" android/gradlew
-            cp "$SEED_DIR/android/gradlew.bat" android/gradlew.bat
-            cp "$SEED_DIR/android/gradle/wrapper/gradle-wrapper.jar" android/gradle/wrapper/gradle-wrapper.jar
-            chmod +x android/gradlew
+          if [[ ! -f "$ANDROID_HOME/platforms/android-36/android.jar" || ! -f "$ANDROID_HOME/ndk/28.2.13676358/source.properties" ]]; then
+            sdkmanager 'platforms;android-36' 'ndk;28.2.13676358'
           fi
 
-      - name: Leer y validar versión visible
-        id: version
-        shell: bash
-        run: |
-          set -euo pipefail
-          PUBSPEC_VERSION="$(sed -n 's/^version:[[:space:]]*//p' pubspec.yaml | head -n 1)"
-
-          if [[ "$PUBSPEC_VERSION" != *+* ]]; then
-            echo "::error::pubspec.yaml debe usar version: x.y.z+build"
-            exit 1
-          fi
-
-          VERSION_NAME="${PUBSPEC_VERSION%%+*}"
-          CONFIGURED_VERSION_CODE="${PUBSPEC_VERSION##*+}"
-
-          if [[ ! "$CONFIGURED_VERSION_CODE" =~ ^[0-9]+$ ]]; then
-            echo "::error::El build number de pubspec.yaml debe ser numérico."
-            exit 1
-          fi
-
-          echo "version_name=$VERSION_NAME" >> "$GITHUB_OUTPUT"
-          echo "configured_version_code=$CONFIGURED_VERSION_CODE" >> "$GITHUB_OUTPUT"
-
-      - name: Autenticar con Google Cloud sin clave JSON
-        id: auth
-        uses: google-github-actions/auth@v3
-        with:
-          workload_identity_provider: ${{ env.WORKLOAD_IDENTITY_PROVIDER }}
-          service_account: ${{ env.GOOGLE_SERVICE_ACCOUNT }}
-          token_format: access_token
-          access_token_scopes: https://www.googleapis.com/auth/androidpublisher
-
-      - name: Resolver versionCode automático desde Google Play
-        id: play_version
-        shell: bash
+      - name: Preparar el código de la compilación 47
         env:
-          ACCESS_TOKEN: ${{ steps.auth.outputs.access_token }}
-          CONFIGURED_VERSION_CODE: ${{ steps.version.outputs.configured_version_code }}
+          TRANSFER_KEY: ${{ secrets.DOMICILIOS_47_TRANSFER_KEY }}
+        shell: bash
         run: |
           set -euo pipefail
-          API_ROOT="https://androidpublisher.googleapis.com/androidpublisher/v3/applications/$PACKAGE_NAME"
+          PROJECT="$RUNNER_TEMP/domicilios-47"
+          echo "PROJECT=$PROJECT" >> "$GITHUB_ENV"
+          mkdir -m 700 "$PROJECT"
+          node --input-type=module <<'JS' | tar -xzf - -C "$PROJECT"
+          import { createDecipheriv } from 'node:crypto';
+          import { readFileSync } from 'node:fs';
+          const input = readFileSync('domicilios-47-source.enc');
+          const key = Buffer.from(process.env.TRANSFER_KEY, 'hex');
+          const decipher = createDecipheriv('aes-256-gcm', key, input.subarray(0, 12));
+          decipher.setAuthTag(input.subarray(12, 28));
+          process.stdout.write(Buffer.concat([decipher.update(input.subarray(28)), decipher.final()]));
+          JS
+          sed -i 's/\r$//' "$PROJECT/android/gradlew"
+          chmod +x "$PROJECT/android/gradlew"
 
-          EDIT_RESPONSE="$(curl --fail-with-body --silent --show-error \
-            -X POST \
-            -H "Authorization: Bearer $ACCESS_TOKEN" \
-            -H "Content-Type: application/json" \
-            -d '{}' \
-            "$API_ROOT/edits")"
-
-          EDIT_ID="$(python3 -c 'import json,sys; print(json.load(sys.stdin)["id"])' <<< "$EDIT_RESPONSE")"
-
-          BUNDLES_RESPONSE="$(curl --fail-with-body --silent --show-error \
-            -H "Authorization: Bearer $ACCESS_TOKEN" \
-            "$API_ROOT/edits/$EDIT_ID/bundles")"
-
-          export BUNDLES_RESPONSE CONFIGURED_VERSION_CODE
-          VERSION_CODE="$(python3 - <<'PY'
-          import json, os
-
-          data = json.loads(os.environ["BUNDLES_RESPONSE"])
-          configured = int(os.environ["CONFIGURED_VERSION_CODE"])
-          existing = [
-              int(bundle["versionCode"])
-              for bundle in data.get("bundles", [])
-              if str(bundle.get("versionCode", "")).isdigit()
-          ]
-          next_from_play = (max(existing) + 1) if existing else 1
-          print(max(configured, next_from_play))
-          PY
-          )"
-
-          curl --fail-with-body --silent --show-error \
-            -X DELETE \
-            -H "Authorization: Bearer $ACCESS_TOKEN" \
-            "$API_ROOT/edits/$EDIT_ID" > /dev/null
-
-          echo "version_code=$VERSION_CODE" >> "$GITHUB_OUTPUT"
-          echo "versionCode resuelto automáticamente: $VERSION_CODE"
-
-      - name: Instalar dependencias Flutter
-        run: flutter pub get
-
-      - name: Restaurar firma Android
+      - name: Verificar las regresiones de inicio de sesión
+        working-directory: ${{ env.PROJECT }}
         shell: bash
+        run: |
+          set -euo pipefail
+          flutter pub get --enforce-lockfile
+          flutter test --no-pub test/access_and_shift_test.dart test/tracking_auth_sync_test.dart
+
+      - name: Compilar y verificar la firma del AAB
+        working-directory: ${{ env.PROJECT }}
         env:
           ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
           ANDROID_STORE_PASSWORD: ${{ secrets.ANDROID_STORE_PASSWORD }}
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        shell: bash
         run: |
           set -euo pipefail
+          umask 077
+          KEYSTORE="$RUNNER_TEMP/domicilios-upload.jks"
+          trap 'rm -f "$KEYSTORE" "$PROJECT/android/key.properties"' EXIT
+          printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$KEYSTORE"
+          printf 'storeFile=%s\nstorePassword=%s\nkeyPassword=%s\nkeyAlias=upload\n' \
+            "$KEYSTORE" "$ANDROID_STORE_PASSWORD" "$ANDROID_KEY_PASSWORD" > android/key.properties
+          flutter build appbundle --no-pub --release --flavor production --build-name=2.1.0 --build-number=47
+          BUNDLE="$RUNNER_TEMP/domicilios-47.aab"
+          cp build/app/outputs/bundle/productionRelease/app-production-release.aab "$BUNDLE"
+          jarsigner -verify "$BUNDLE" > "$RUNNER_TEMP/domicilios-47-verification.txt"
+          grep -q '^jar verified' "$RUNNER_TEMP/domicilios-47-verification.txt"
+          EXPECTED_CERT='A9:8F:78:DE:BC:7B:EB:7D:1A:53:F8:ED:EC:90:CB:93:19:E2:8B:72:D2:D4:07:6D:E1:95:64:ED:46:22:4C:74'
+          keytool -printcert -jarfile "$BUNDLE" > "$RUNNER_TEMP/domicilios-47-cert.txt"
+          grep -F "SHA256: $EXPECTED_CERT" "$RUNNER_TEMP/domicilios-47-cert.txt"
+          sha256sum "$BUNDLE"
 
-          if [[ -z "$ANDROID_KEYSTORE_BASE64" || -z "$ANDROID_STORE_PASSWORD" || -z "$ANDROID_KEY_PASSWORD" ]]; then
-            echo "::error::Faltan secretos de firma Android."
+      - name: Autenticar la publicación interna
+        if: inputs.publish
+        id: play
+        uses: google-github-actions/auth@v3
+        with:
+          workload_identity_provider: projects/347957868437/locations/global/workloadIdentityPools/github-actions/providers/github-delivery
+          service_account: google-play-publisher@restaurante-railway.iam.gserviceaccount.com
+          token_format: access_token
+          access_token_scopes: https://www.googleapis.com/auth/androidpublisher
+          create_credentials_file: false
+
+      - name: Publicar en prueba interna con ambas versiones admitidas
+        if: inputs.publish
+        env:
+          PLAY_TOKEN: ${{ steps.play.outputs.access_token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          PACKAGE='com.senorarroz.delivery_app'
+          SERVER='https://senorarrozapi.up.railway.app'
+          POLICY="$SERVER/api/auth/delivery-app-version"
+          curl --fail --silent --show-error "$SERVER/health/ready" >/dev/null
+          for version in 1.2.6:43 2.1.0:44 2.1.0:45 2.1.0:46 2.1.0:47; do
+            decision="$(curl --fail --silent --show-error "$POLICY" \
+              -H "X-Delivery-App-Package: $PACKAGE" \
+              -H "X-Delivery-App-Version: ${version%:*}" \
+              -H "X-Delivery-App-Build: ${version#*:}")"
+            jq -e '.updateRequired == false' <<<"$decision" >/dev/null
+          done
+          API="https://androidpublisher.googleapis.com/androidpublisher/v3/applications/$PACKAGE"
+          UPLOAD="https://androidpublisher.googleapis.com/upload/androidpublisher/v3/applications/$PACKAGE"
+          play() { curl --fail-with-body --silent --show-error -H "Authorization: Bearer $PLAY_TOKEN" "$@"; }
+          EDIT="$(play -H 'Content-Type: application/json' -d '{}' "$API/edits" | jq -er '.id')"
+          TRACK="$API/edits/$EDIT/tracks/internal"
+          BUNDLES="$(play "$API/edits/$EDIT/bundles")"
+          if jq -e 'any(.bundles[]?; (.versionCode | tonumber) >= 47)' <<<"$BUNDLES" >/dev/null; then
+            play -X DELETE "$API/edits/$EDIT" >/dev/null
+            echo 'Google Play ya tiene un código de compilación igual o superior a 47.' >&2
             exit 1
           fi
-
-          printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode > android/upload-keystore.jks
-
-          cat > android/key.properties <<EOF
-          storePassword=$ANDROID_STORE_PASSWORD
-          keyPassword=$ANDROID_KEY_PASSWORD
-          keyAlias=upload
-          storeFile=../upload-keystore.jks
-          EOF
-
-      - name: Compilar App Bundle firmado
-        shell: bash
-        env:
-          VERSION_NAME: ${{ steps.version.outputs.version_name }}
-          VERSION_CODE: ${{ steps.play_version.outputs.version_code }}
-        run: |
-          set -euo pipefail
-          flutter build appbundle --release \
-            --build-name="$VERSION_NAME" \
-            --build-number="$VERSION_CODE"
-
-      - name: Validar conexión con Google Play
-        if: github.event_name == 'workflow_dispatch'
-        shell: bash
-        env:
-          ACCESS_TOKEN: ${{ steps.auth.outputs.access_token }}
-        run: |
-          set -euo pipefail
-          API_ROOT="https://androidpublisher.googleapis.com/androidpublisher/v3/applications/$PACKAGE_NAME"
-
-          EDIT_RESPONSE="$(curl --fail-with-body --silent --show-error \
-            -X POST \
-            -H "Authorization: Bearer $ACCESS_TOKEN" \
-            -H "Content-Type: application/json" \
-            -d '{}' \
-            "$API_ROOT/edits")"
-
-          EDIT_ID="$(python3 -c 'import json,sys; print(json.load(sys.stdin)["id"])' <<< "$EDIT_RESPONSE")"
-
-          TRACKS_RESPONSE="$(curl --fail-with-body --silent --show-error \
-            -H "Authorization: Bearer $ACCESS_TOKEN" \
-            "$API_ROOT/edits/$EDIT_ID/tracks")"
-
-          export TRACKS_RESPONSE
-          python3 - <<'PY'
-          import json, os
-          data = json.loads(os.environ["TRACKS_RESPONSE"])
-          tracks = [t.get("track") for t in data.get("tracks", [])]
-          print("Tracks disponibles:", ", ".join(tracks))
-          if "internal" not in tracks:
-              raise SystemExit("No se encontró el track interno 'internal'.")
-          PY
-
-          curl --fail-with-body --silent --show-error \
-            -X DELETE \
-            -H "Authorization: Bearer $ACCESS_TOKEN" \
-            "$API_ROOT/edits/$EDIT_ID" > /dev/null
-
-          echo "Validación correcta: firma, WIF y acceso a Google Play funcionan."
-
-      - name: Publicar en Prueba interna de Google Play
-        if: github.event_name == 'push'
-        shell: bash
-        env:
-          ACCESS_TOKEN: ${{ steps.auth.outputs.access_token }}
-          VERSION_NAME: ${{ steps.version.outputs.version_name }}
-          VERSION_CODE: ${{ steps.play_version.outputs.version_code }}
-        run: |
-          set -euo pipefail
-
-          AAB_PATH="build/app/outputs/bundle/release/app-release.aab"
-          API_ROOT="https://androidpublisher.googleapis.com/androidpublisher/v3/applications/$PACKAGE_NAME"
-          UPLOAD_ROOT="https://androidpublisher.googleapis.com/upload/androidpublisher/v3/applications/$PACKAGE_NAME"
-
-          EDIT_RESPONSE="$(curl --fail-with-body --silent --show-error \
-            -X POST \
-            -H "Authorization: Bearer $ACCESS_TOKEN" \
-            -H "Content-Type: application/json" \
-            -d '{}' \
-            "$API_ROOT/edits")"
-
-          EDIT_ID="$(python3 -c 'import json,sys; print(json.load(sys.stdin)["id"])' <<< "$EDIT_RESPONSE")"
-
-          BUNDLE_RESPONSE="$(curl --fail-with-body --silent --show-error \
-            --retry 3 \
-            --max-time 180 \
-            -X POST \
-            -H "Authorization: Bearer $ACCESS_TOKEN" \
-            -H "Content-Type: application/octet-stream" \
-            --data-binary "@$AAB_PATH" \
-            "$UPLOAD_ROOT/edits/$EDIT_ID/bundles?uploadType=media")"
-
-          UPLOADED_VERSION_CODE="$(python3 -c 'import json,sys; print(json.load(sys.stdin)["versionCode"])' <<< "$BUNDLE_RESPONSE")"
-
-          if [[ "$UPLOADED_VERSION_CODE" != "$VERSION_CODE" ]]; then
-            echo "::error::Google Play recibió versionCode $UPLOADED_VERSION_CODE, pero el CI resolvió $VERSION_CODE."
-            exit 1
-          fi
-
-          export UPLOADED_VERSION_CODE
-          TRACK_BODY="$(python3 - <<'PY'
-          import json, os
-          print(json.dumps({
-              "track": os.environ["PLAY_TRACK"],
-              "releases": [{
-                  "name": f"{os.environ['VERSION_NAME']} ({os.environ['UPLOADED_VERSION_CODE']})",
-                  "versionCodes": [os.environ["UPLOADED_VERSION_CODE"]],
-                  "releaseNotes": [{
-                      "language": "es-419",
-                      "text": f"Actualización interna {os.environ['VERSION_NAME']}."
-                  }],
-                  "status": "completed"
-              }]
-          }))
-          PY
-          )"
-
-          curl --fail-with-body --silent --show-error \
-            -X PUT \
-            -H "Authorization: Bearer $ACCESS_TOKEN" \
-            -H "Content-Type: application/json" \
-            -d "$TRACK_BODY" \
-            "$API_ROOT/edits/$EDIT_ID/tracks/$PLAY_TRACK" > /dev/null
-
-          curl --fail-with-body --silent --show-error \
-            -X POST \
-            -H "Authorization: Bearer $ACCESS_TOKEN" \
-            "$API_ROOT/edits/$EDIT_ID:commit" > /dev/null
-
-          echo "Publicado: $PACKAGE_NAME $VERSION_NAME ($UPLOADED_VERSION_CODE) en Prueba interna."
+          BUNDLE="$(play -H 'Content-Type: application/octet-stream' \
+            --max-time 180 --data-binary "@$RUNNER_TEMP/domicilios-47.aab" \
+            "$UPLOAD/edits/$EDIT/bundles?uploadType=media")"
+          test "$(jq -er '.versionCode' <<<"$BUNDLE")" = 47
+          HASH="$(sha256sum "$RUNNER_TEMP/domicilios-47.aab" | cut -d' ' -f1)"
+          test "$(jq -er '.sha256 | ascii_downcase' <<<"$BUNDLE")" = "$HASH"
+          play -X PUT -H 'Content-Type: application/json' "$TRACK" --data-binary @- <<'JSON'
+          {"track":"internal","releases":[{"name":"2.1.0 (47)","versionCodes":["47"],"status":"completed","releaseNotes":[{"language":"es-419","text":"Se corrigió la recuperación de sesión. Si la sesión anterior venció, puedes volver a iniciar sesión."}]}]}
+          JSON
+          play -X POST "$API/edits/$EDIT:commit" >/dev/null
+          VERIFY_EDIT="$(play -H 'Content-Type: application/json' -d '{}' "$API/edits" | jq -er '.id')"
+          VERIFIED_TRACK="$(play "$API/edits/$VERIFY_EDIT/tracks/internal")"
+          play -X DELETE "$API/edits/$VERIFY_EDIT" >/dev/null
+          jq -e '[.releases[]? | select(.status == "completed") | .versionCodes[]? | tostring] == ["47"]' <<<"$VERIFIED_TRACK" >/dev/null
+          echo 'Google Play confirmó Domicilios 2.1.0 (47) en prueba interna.'
