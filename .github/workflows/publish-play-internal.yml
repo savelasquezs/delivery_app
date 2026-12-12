@@ -52,7 +52,9 @@ jobs:
           "$FLUTTER_DIR/bin/flutter" --version
           "$FLUTTER_DIR/bin/flutter" precache --android
           if [[ ! -f "$ANDROID_HOME/platforms/android-36/android.jar" || ! -f "$ANDROID_HOME/ndk/28.2.13676358/source.properties" ]]; then
-            sdkmanager 'platforms;android-36' 'ndk;28.2.13676358'
+            SDKMANAGER="$(find "$ANDROID_HOME/cmdline-tools" -path '*/bin/sdkmanager' -type f | sort -V | tail -n 1)"
+            test -x "$SDKMANAGER"
+            "$SDKMANAGER" --sdk_root="$ANDROID_HOME" 'platforms;android-36' 'ndk;28.2.13676358'
           fi
 
       - name: Preparar el código de la compilación 47
