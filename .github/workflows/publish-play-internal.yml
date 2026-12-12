@@ -66,7 +66,7 @@ jobs:
           PROJECT="$RUNNER_TEMP/domicilios-47"
           echo "PROJECT=$PROJECT" >> "$GITHUB_ENV"
           mkdir -m 700 "$PROJECT"
-          node --input-type=module <<'JS' | tar -xzf - -C "$PROJECT"
+          node --input-type=module <<'JS' | tar -xzf - --exclude='*/GeneratedPluginRegistrant.java' -C "$PROJECT"
           import { createDecipheriv } from 'node:crypto';
           import { readFileSync } from 'node:fs';
           const input = readFileSync('domicilios-47-source.enc');
@@ -101,7 +101,7 @@ jobs:
           printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$KEYSTORE"
           printf 'storeFile=%s\nstorePassword=%s\nkeyPassword=%s\nkeyAlias=upload\n' \
             "$KEYSTORE" "$ANDROID_STORE_PASSWORD" "$ANDROID_KEY_PASSWORD" > android/key.properties
-          flutter build appbundle --no-pub --release --flavor production --build-name=2.1.0 --build-number=47
+          flutter build appbundle --release --flavor production --build-name=2.1.0 --build-number=47
           BUNDLE="$RUNNER_TEMP/domicilios-47.aab"
           cp build/app/outputs/bundle/productionRelease/app-production-release.aab "$BUNDLE"
           jarsigner -verify "$BUNDLE" > "$RUNNER_TEMP/domicilios-47-verification.txt"
