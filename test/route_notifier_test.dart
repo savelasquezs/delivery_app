@@ -38,6 +38,7 @@ class Operations extends DeliveryOperations {
   Map<String, dynamic>? cached;
   List<Map<String, Object?>> queue = [];
   late Future<Map<String, dynamic>> Function() fetch;
+  Future<void> Function()? onSync;
   Operations() : super(Client(), SecureStorage());
   @override
   Future<String> owner() async => 'owner';
@@ -46,7 +47,9 @@ class Operations extends DeliveryOperations {
   @override
   Future<List<Map<String, Object?>>> pending() async => queue;
   @override
-  Future<void> sync() async {}
+  Future<void> sync() async {
+    await onSync?.call();
+  }
   @override
   Future<Map<String, dynamic>> refresh() => fetch();
 }
@@ -130,13 +133,44 @@ void main() {
     expect(notifier.state.orders.single.id, 12);
     expect(tracked, [8]);
   });
+  test('a realtime hint before HTTP shares the upcoming authoritative read',
+      () async {
+    final syncStarted = Completer<void>();
+    final releaseSync = Completer<void>();
+    operations.onSync = () {
+      if (!syncStarted.isCompleted) syncStarted.complete();
+      return releaseSync.future;
+    };
+    var calls = 0;
+    operations.fetch = () async {
+      calls++;
+      return context(2, [11, 12]);
+    };
+    final loading = notifier.load();
+    await syncStarted.future;
+    final hint = notifier.applyRealtimeOrders([
+      Order.fromJson(context(0, [12])['orders'][0])
+    ]);
+    releaseSync.complete();
+    await Future.wait([loading, hint]);
+    expect(calls, 1);
+    expect(notifier.state.orders.map((o) => o.id), [11, 12]);
+  });
+
   test('a realtime hint during HTTP schedules one authoritative catchup',
       () async {
     final response = Completer<Map<String, dynamic>>();
     var calls = 0;
-    operations.fetch = () =>
-        ++calls == 1 ? response.future : Future.value(context(2, [11, 12]));
+    final requestStarted = Completer<void>();
+    operations.fetch = () {
+      if (++calls == 1) {
+        requestStarted.complete();
+        return response.future;
+      }
+      return Future.value(context(2, [11, 12]));
+    };
     final loading = notifier.load();
+    await requestStarted.future;
     final hint = notifier.applyRealtimeOrders([
       Order.fromJson(context(0, [12])['orders'][0])
     ]);
