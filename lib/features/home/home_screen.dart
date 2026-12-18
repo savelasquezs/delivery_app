@@ -131,27 +131,21 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
     }
     await _connectSignalR();
     if (!mounted) return;
-    unawaited(ref.read(routeNotifierProvider.notifier).load(silently: true));
-    unawaited(ref
-        .read(availableNotifierProvider.notifier)
-        .loadRouting(silently: true, ensureFresh: true));
-    final catchUp = _catchUpInFlight;
-    if (catchUp != null) {
-      await catchUp;
-      return;
-    }
-    switch (homeResumeRefreshForTab(_currentIndex)) {
-      case HomeResumeRefresh.available:
-        await ref
-            .read(availableNotifierProvider.notifier)
-            .loadAll(silently: true);
-        break;
-      case HomeResumeRefresh.route:
-        await ref.read(routeNotifierProvider.notifier).load(silently: true);
-        break;
-      case HomeResumeRefresh.none:
-        break;
-    }
+    final available = ref.read(availableNotifierProvider.notifier);
+    await refreshHomeAfterResume(
+      tabIndex: _currentIndex,
+      catchUp: _catchUpInFlight,
+      refreshRoute: () =>
+          ref.read(routeNotifierProvider.notifier).load(silently: true),
+      refreshRouting: () =>
+          available.loadRouting(silently: true, ensureFresh: true),
+      refreshAvailable: () async {
+        await Future.wait([
+          available.load(silently: true),
+          available.loadPreparation(silently: true),
+        ]);
+      },
+    );
   }
 
   Future<void> _connectSignalR() {
