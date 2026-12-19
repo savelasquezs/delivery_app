@@ -94,6 +94,9 @@ class HistoryNotifier extends StateNotifier<HistoryState> {
         pageSize: 20,
       );
 
+      // A newer range or a disposed screen no longer needs this summary.
+      if (!mounted || generation != _generation) return;
+
       final summaries = await _repository.getAssignedBranchSummary(
         deliverymanId: _deliverymanId,
         fromDate: from,
@@ -123,7 +126,7 @@ class HistoryNotifier extends StateNotifier<HistoryState> {
 
   Future<void> loadMore() async {
     if (!mounted) return;
-    if (!state.hasMore || state.isLoadingMore) return;
+    if (state.isLoading || !state.hasMore || state.isLoadingMore) return;
     final nextPage = state.currentPage + 1;
     final generation = _generation;
     state = state.copyWith(isLoadingMore: true);
